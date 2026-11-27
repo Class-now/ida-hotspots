@@ -1,0 +1,43 @@
+{
+  "IDAMetadataDescriptorVersion": 1,
+  "plugin": {
+    "name": "hotspots",
+    "entryPoint": "hotspots_entry.py",
+    "version": "1.0.0",
+    "idaVersions": ">=9.0",
+    "platforms": [
+      "windows-x86_64",
+      "linux-x86_64",
+      "macos-x86_64",
+      "macos-aarch64"
+    ],
+    "description": "Explainable function triage for IDA. Hotspots scores every function by dangerous API sinks, crypto/hash constants, suspicious strings, control-flow complexity, XOR-heavy loops and fan-in, then shows a heat-ranked list where every point of the score is explained. Annotate the top functions, export Markdown/JSON/CSV reports, or run it headless with idalib for batch triage.",
+    "license": "MIT",
+    "logoPath": "ida-plugin.png",
+    "categories": [
+      "malware-analysis",
+      "vulnerability-research-and-exploit-development",
+      "api-scripting-and-automation",
+      "ui-ux-and-visualization"
+    ],
+    "keywords": [
+      "triage",
+      "ranking",
+      "hotspots",
+      "crypto-detection",
+      "vulnerability-research",
+      "malware-analysis",
+      "idalib",
+      "report"
+    ],
+    "urls": {
+      "repository": "https://github.com/Class-now/ida-hotspots"
+    },
+    "authors": [
+      {
+        "name": "Shotaro Takakura",
+        "email": "shotaro.takakura@gmail.com"
+      }
+    ]
+  }
+}
