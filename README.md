@@ -64,7 +64,9 @@ Python packages.
 
 ## Usage
 
-All actions are under **Edit > Plugins > Hotspots**.
+All actions are under **Edit > Plugins > Hotspots** (if IDA refuses the
+submenu they are placed directly in **Edit > Plugins** as *Hotspots: ...*) and
+in the command palette (`Ctrl-Shift-P`, type "Hotspots").
 
 | Action | Hotkey | What it does |
 |---|---|---|
@@ -115,14 +117,28 @@ pip install pytest
 pytest -q
 ```
 
-The test suite also runs the collector against a small in-memory fake of the
-IDA API, and GitHub Actions runs it on every push.
+The test suite also runs the collector and the menu registration against small
+in-memory fakes of the IDA API (written from the IDAPython sources in
+[HexRaysSA/ida-sdk](https://github.com/HexRaysSA/ida-sdk), including the
+uint32 that `get_str_type()` returns and the fact that
+`attach_action_to_menu()` does not create submenus), and GitHub Actions runs
+it on every push.
+
+## Changelog
+
+- **1.0.1**: strings behind a pointer table (`const char *table[]`) are now
+  followed; string types with no stored value (`0xFFFFFFFF`) no longer make
+  `get_strlit_contents()` fail; the *Edit > Plugins > Hotspots* submenu is
+  created with `create_menu()` before actions are attached, with a fallback
+  to *Edit > Plugins*.
+- **1.0.0**: first release.
 
 ## Limitations
 
 - It is a heuristic ranker, not a detector: it tells you where to look first.
-- Strings and tables are seen only when IDA has a data reference to them;
-  stack strings built byte by byte are counted as structure, not as strings.
+- Strings and tables are seen only when IDA has a data reference to them
+  (directly, or through one pointer as in `const char *table[]`); stack
+  strings built byte by byte are counted as structure, not as strings.
 - Call targets are recognised by name, so stripped static binaries benefit
   from running FLIRT/Lumina first.
 

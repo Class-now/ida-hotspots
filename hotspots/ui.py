@@ -14,6 +14,8 @@ ACTION_EXPLAIN = "hotspots:explain"
 ACTION_EXPORT = "hotspots:export"
 ACTION_ANNOTATE = "hotspots:annotate"
 ACTION_CLEAR = "hotspots:clear"
+MENU_NAME = "hotspots:menu"
+MENU_PARENT = "Edit/Plugins/"
 MENU_PATH = "Edit/Plugins/Hotspots/"
 CMT_MARK = "[hotspots]"
 
@@ -188,6 +190,31 @@ class _PopupHooks(ida_kernwin.UI_Hooks):
 
 
 _hooks = None
+_menu = {"path": None, "created": False}
+
+
+def _attach_menus():
+    """Put the actions in an Edit/Plugins/Hotspots submenu.
+
+    attach_action_to_menu() does not create missing submenus, so the submenu
+    is made with create_menu() first. If that is refused, the actions go
+    straight into Edit/Plugins/ (their labels already start with "Hotspots:").
+    """
+    created = False
+    try:
+        created = bool(ida_kernwin.create_menu(MENU_NAME, "Hotspots", MENU_PARENT))
+    except Exception:
+        created = False
+    for path in ((MENU_PATH, MENU_PARENT) if created else (MENU_PARENT,)):
+        ok = [ida_kernwin.attach_action_to_menu(path, name, ida_kernwin.SETMENU_APP)
+              for name, _l, _f, _h in ACTIONS]
+        if all(ok):
+            _menu["path"], _menu["created"] = path, created
+            return path
+        for name, _l, _f, _h in ACTIONS:
+            ida_kernwin.detach_action_from_menu(path, name)
+    _menu["path"], _menu["created"] = None, created
+    return None
 
 
 def register():
@@ -196,7 +223,8 @@ def register():
         ida_kernwin.unregister_action(name)
         desc = ida_kernwin.action_desc_t(name, "Hotspots: " + label, _Handler(fn), hotkey, label, -1)
         ida_kernwin.register_action(desc)
-        ida_kernwin.attach_action_to_menu(MENU_PATH, name, ida_kernwin.SETMENU_APP)
+    if _attach_menus() is None:
+        print("[hotspots] could not add menu items; use Ctrl-Alt-H / Ctrl-Alt-E or the command palette")
     _hooks = _PopupHooks()
     _hooks.hook()
 
@@ -207,5 +235,12 @@ def unregister():
         _hooks.unhook()
         _hooks = None
     for name, _l, _f, _h in ACTIONS:
-        ida_kernwin.detach_action_from_menu(MENU_PATH, name)
+        if _menu["path"]:
+            ida_kernwin.detach_action_from_menu(_menu["path"], name)
         ida_kernwin.unregister_action(name)
+    if _menu["created"]:
+        try:
+            ida_kernwin.delete_menu(MENU_NAME)
+        except Exception:
+            pass
+    _menu["path"], _menu["created"] = None, False

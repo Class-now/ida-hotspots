@@ -4,7 +4,9 @@ This does not replace testing inside IDA, but it executes every code path of
 the collector so typos and logic errors are caught in CI.
 """
 
+import importlib
 import os
+import struct
 import sys
 import types
 
@@ -22,14 +24,17 @@ INSNS = {
     0x1018: ("lea", [("mem", 0x5000)], []),     # -> string
     0x101C: ("lea", [("mem", 0x6000)], []),     # -> AES sbox table
     0x1020: ("call", [("reg", "rax")], []),     # indirect
+    0x1034: ("lea", [("mem", 0x7000)], []),     # -> const char *tbl[] = {"Software\\...\\Run"}
 }
 for i in range(4):
     INSNS[0x1024 + 4 * i] = ("xor", [("reg", "ecx"), ("reg", "edx")], [])
 NAMES = {0x9000: "__imp_VirtualAllocEx", 0x9008: "__imp_WriteProcessMemory",
          0x9010: "__imp_CreateRemoteThread", 0x1000: "sub_1000"}
 NAME_TO_EA = {v: k for k, v in NAMES.items()}
-STRINGS = {0x5000: b"http://c2.example/gate.php"}
-DATA = {0x6000: bytes([0x63, 0x7C, 0x77, 0x7B, 0xF2, 0x6B, 0x6F, 0xC5]) * 8}
+RUN_KEY = "Software\\Microsoft\\Windows\\CurrentVersion\\Run"
+STRINGS = {0x5000: b"http://c2.example/gate.php", 0x5100: RUN_KEY.encode()}
+DATA = {0x6000: bytes([0x63, 0x7C, 0x77, 0x7B, 0xF2, 0x6B, 0x6F, 0xC5]) * 8,
+        0x7000: struct.pack("<Q", 0x5100) + b"\0" * 8}
 
 
 def _install_fake_ida():
@@ -91,12 +96,24 @@ def _install_fake_ida():
     ida_bytes.get_flags = lambda ea: 1 if ea in STRINGS else (2 if ea in DATA else 0)
     ida_bytes.is_strlit = lambda f: f == 1
     ida_bytes.is_code = lambda f: False
-    ida_bytes.get_strlit_contents = lambda ea, ln, t: STRINGS.get(ea)
+    def get_strlit_contents(ea, ln, t):
+        # SWIG rejects values outside int32 for the 'type' parameter
+        if not -0x80000000 <= t <= 0x7FFFFFFF:
+            raise OverflowError("in method 'get_strlit_contents', argument 3 of type 'int32'")
+        return STRINGS.get(ea)
+    ida_bytes.get_strlit_contents = get_strlit_contents
     ida_bytes.get_bytes = lambda ea, n: DATA.get(ea, b"")[:n]
+    ida_bytes.get_qword = lambda ea: struct.unpack("<Q", DATA[ea][:8])[0] if ea in DATA else 0
+    ida_bytes.get_dword = lambda ea: struct.unpack("<I", DATA[ea][:4])[0] if ea in DATA else 0
+    ida_bytes.is_mapped = lambda ea: ea in STRINGS or ea in DATA
 
     ida_nalt = types.ModuleType("ida_nalt")
     ida_nalt.STRTYPE_C = 0
-    ida_nalt.get_str_type = lambda ea: 0
+    # uint32 like the real API: 0xFFFFFFFF when no string type is stored
+    ida_nalt.get_str_type = lambda ea: 0 if ea == 0x5000 else 0xFFFFFFFF
+
+    ida_ida = types.ModuleType("ida_ida")
+    ida_ida.inf_is_64bit = lambda: True
 
     class Seg(object):
         type = 3
@@ -132,8 +149,11 @@ def _install_fake_ida():
     ida_kernwin.is_idaq = lambda: False
 
     for m in (ida_ua, ida_idp, idautils, idc, ida_name, ida_bytes, ida_nalt,
-              ida_segment, ida_gdl, ida_funcs, ida_kernwin):
+              ida_ida, ida_segment, ida_gdl, ida_funcs, ida_kernwin):
         sys.modules[m.__name__] = m
+    # other test modules may have imported the collector against other fakes
+    if "hotspots.collect" in sys.modules:
+        importlib.reload(sys.modules["hotspots.collect"])
 
 
 def test_collect_and_rank_with_fake_ida():
@@ -147,11 +167,25 @@ def test_collect_and_rank_with_fake_ida():
     assert f.indirect_calls == 1
     assert f.xor_nonzero == 5          # xor eax,eax is not counted
     assert 0x9E3779B9 in f.immediates
-    assert f.strings == ["http://c2.example/gate.php"]
+    # the second string has no stored type (0xFFFFFFFF) and sits behind a pointer
+    assert f.strings == ["http://c2.example/gate.php", RUN_KEY]
     assert f.callers == 2
     h = scoring.rank(facts)[0]
     tags = set(h.tags)
-    assert {"behavior", "injection", "crypto", "url", "xor"} <= tags
+    assert {"behavior", "injection", "crypto", "url", "xor", "persistence"} <= tags
     details = " ".join(r.detail for r in h.reasons)
     assert "remote thread injection" in details
     assert "AES" in details and "TEA/XTEA" in details
+
+
+def test_str_type_is_signed_int32():
+    _install_fake_ida()
+    from hotspots import collect
+    assert collect._str_type(0x5000) == 0
+    assert collect._str_type(0x5100) == 0           # 0xFFFFFFFF -> STRTYPE_C
+    old = collect.ida_nalt.get_str_type
+    collect.ida_nalt.get_str_type = lambda ea: 0x81000001   # encoding index 0x81 in the top byte
+    try:
+        assert collect._str_type(0) == 0x81000001 - (1 << 32)
+    finally:
+        collect.ida_nalt.get_str_type = old

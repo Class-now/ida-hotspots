@@ -5,6 +5,7 @@ import struct
 import ida_bytes
 import ida_funcs
 import ida_gdl
+import ida_ida
 import ida_idp
 import ida_kernwin
 import ida_name
@@ -27,12 +28,27 @@ def _is_gui():
         return False
 
 
+def _str_type(ea):
+    """String type at ea as the signed int32 that get_strlit_contents() takes.
+
+    ida_nalt.get_str_type() returns a uint32 and 0xFFFFFFFF when no type is
+    stored; passing that on unchanged overflows the int32 parameter.
+    """
+    try:
+        t = ida_nalt.get_str_type(ea)
+    except Exception:
+        t = None
+    if t is None:
+        return ida_nalt.STRTYPE_C
+    t = int(t) & 0xFFFFFFFF
+    if t >= 0x80000000:
+        t -= 1 << 32
+    return ida_nalt.STRTYPE_C if t == -1 else t
+
+
 def _read_string(ea):
     try:
-        strtype = ida_nalt.get_str_type(ea)
-        if strtype is None or strtype < 0:
-            strtype = ida_nalt.STRTYPE_C
-        raw = ida_bytes.get_strlit_contents(ea, -1, strtype)
+        raw = ida_bytes.get_strlit_contents(ea, -1, _str_type(ea))
     except Exception:
         raw = None
     if not raw:
@@ -47,6 +63,29 @@ def _in_data_segment(ea):
     if not seg:
         return False
     return seg.type != ida_segment.SEG_CODE or not ida_bytes.is_code(ida_bytes.get_flags(ea))
+
+
+def _ptr_size():
+    try:
+        return 8 if ida_ida.inf_is_64bit() else 4
+    except Exception:
+        return 4
+
+
+def _pointed_string(ea):
+    """If ea holds a pointer to a string literal (const char *tbl[]), read it."""
+    try:
+        p = ida_bytes.get_qword(ea) if _ptr_size() == 8 else ida_bytes.get_dword(ea)
+        if not p or not ida_bytes.is_mapped(p):
+            return None
+        if not ida_bytes.is_strlit(ida_bytes.get_flags(p)):
+            return None
+    except Exception:
+        return None
+    s = _read_string(p)
+    if s and len(s) >= 4 and s.isprintable():
+        return s
+    return None
 
 
 def _blob_dwords(blob):
@@ -139,8 +178,8 @@ def function_facts(func):
                     facts.data_blobs.append(blob[:64])
                     facts.immediates.extend(_blob_dwords(blob[:16]))
                     # a referenced pointer to a string (e.g. const char *tbl[])
-                    s = _read_string(d)
-                    if s and len(s) >= 4 and s.isprintable():
+                    s = _pointed_string(d)
+                    if s:
                         facts.strings.append(s)
     facts.callers = sum(1 for _ in idautils.CodeRefsTo(start, False))
     return facts
